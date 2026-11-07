@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dígitos Verificadores de CNPJ</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1d2330; --muted: #5d6677;
+    --border: #d5d9e0; --accent: #1f5fbf; --ok: #1b7f3b; --err: #b3261e;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --card: #1d2128; --text: #e6e8ec; --muted: #9aa3b2;
+      --border: #333a45; --accent: #6ea2ff; --ok: #5fcf85; --err: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: var(--muted); font-size: .95rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 20px; margin-bottom: 16px;
+  }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  input {
+    flex: 1 1 260px; min-width: 0; padding: 10px 12px; font: 1.1rem var(--mono);
+    letter-spacing: .04em; text-transform: uppercase;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--text);
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button {
+    padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer;
+    border: 1px solid var(--accent); border-radius: 8px;
+    background: var(--accent); color: #fff;
+  }
+  button.secondary { background: transparent; color: var(--accent); }
+  .hint { color: var(--muted); font-size: .85rem; margin-top: 6px; }
+  #result { display: none; }
+  .big {
+    font: 700 1.6rem var(--mono); letter-spacing: .03em; word-break: break-all;
+  }
+  .big .dv { color: var(--accent); }
+  .msg { font-weight: 600; margin-top: 8px; }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--muted); }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; margin-top: 10px; font: .85rem var(--mono); }
+  th, td { border: 1px solid var(--border); padding: 4px 7px; text-align: center; }
+  th { color: var(--muted); font-weight: 600; text-align: left; }
+  .calc { font: .9rem var(--mono); margin: 8px 0 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Dígitos verificadores de CNPJ</h1>
+  <p class="sub">Calcula os dois dígitos verificadores (DV) a partir da base de 12 caracteres, ou confere um CNPJ completo de 14. Aceita o formato numérico tradicional e o novo CNPJ alfanumérico.</p>
+
+  <div class="card">
+    <label for="cnpj">CNPJ (12 ou 14 caracteres)</label>
+    <div class="row">
+      <input id="cnpj" autocomplete="off" spellcheck="false" maxlength="18"
+             placeholder="12.ABC.345/01DE" autofocus>
+      <button id="btn">Calcular</button>
+      <button id="copy" class="secondary" disabled>Copiar</button>
+    </div>
+    <div class="hint">Pontuação é ignorada. Com 12 caracteres, os DVs são calculados; com 14, o CNPJ é validado.</div>
+  </div>
+
+  <div class="card" id="result">
+    <div class="big" id="out"></div>
+    <div class="msg" id="msg"></div>
+    <details>
+      <summary>Ver o cálculo passo a passo</summary>
+      <div id="steps"></div>
+    </details>
+  </div>
+</main>
+
+<script>
+(function () {
+  const W1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const W2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+
+  // Valor do caractere: código ASCII − 48 ('0'..'9' → 0..9, 'A'..'Z' → 17..42)
+  const val = c => c.charCodeAt(0) - 48;
+
+  function dv(chars, weights) {
+    let soma = 0;
+    const parcelas = chars.map((c, i) => {
+      const p = val(c) * weights[i];
+      soma += p;
+      return { c, v: val(c), w: weights[i], p };
+    });
+    const resto = soma % 11;
+    const digito = resto < 2 ? 0 : 11 - resto;
+    return { parcelas, soma, resto, digito };
+  }
+
+  function calcular(base12) {
+    const chars = base12.split('');
+    const d1 = dv(chars, W1);
+    const d2 = dv(chars.concat(String(d1.digito)), W2);
+    return { d1, d2, dvs: '' + d1.digito + d2.digito };
+  }
+
+  const formatar = s =>
+    `${s.slice(0, 2)}.${s.slice(2, 5)}.${s.slice(5, 8)}/${s.slice(8, 12)}-${s.slice(12, 14)}`;
+
+  const esc = s => s.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+  function tabela(titulo, r) {
+    const cab = r.parcelas.map(x => `<td>${esc(x.c)}</td>`).join('');
+    const vs = r.parcelas.map(x => `<td>${x.v}</td>`).join('');
+    const ws = r.parcelas.map(x => `<td>${x.w}</td>`).join('');
+    const ps = r.parcelas.map(x => `<td>${x.p}</td>`).join('');
+    const regra = r.resto < 2 ? `resto &lt; 2 → DV = 0` : `11 − ${r.resto} = ${r.digito}`;
+    return `<h3 style="font-size:1rem;margin:14px 0 0">${titulo}</h3>
+      <div class="table-wrap"><table>
+        <tr><th>Caractere</th>${cab}</tr>
+        <tr><th>Valor</th>${vs}</tr>
+        <tr><th>Peso</th>${ws}</tr>
+        <tr><th>Produto</th>${ps}</tr>
+      </table></div>
+      <div class="calc">Soma = ${r.soma}; ${r.soma} mod 11 = ${r.resto}; ${regra}</div>`;
+  }
+
+  const $ = id => document.getElementById(id);
+  const input = $('cnpj'), result = $('result'), out = $('out'),
+        msg = $('msg'), steps = $('steps'), copyBtn = $('copy');
+  let ultimo = '';
+
+  function mostrar(html, texto, classe) {
+    result.style.display = 'block';
+    out.innerHTML = html;
+    msg.textContent = texto;
+    msg.className = 'msg ' + (classe || '');
+  }
+
+  function executar() {
+    const bruto = input.value.toUpperCase().replace(/[.\/\-\s]/g, '');
+    steps.innerHTML = '';
+    copyBtn.disabled = true;
+    ultimo = '';
+
+    if (!bruto) { result.style.display = 'none'; return; }
+
+    if (/[^0-9A-Z]/.test(bruto)) {
+      return mostrar('', 'Caracteres inválidos: use apenas letras (A–Z) e números.', 'err');
+    }
+    if (bruto.length !== 12 && bruto.length !== 14) {
+      return mostrar('', `Informe 12 ou 14 caracteres (foram ${bruto.length}).`, 'err');
+    }
+    const base = bruto.slice(0, 12);
+    if (bruto.length === 14 && /[^0-9]/.test(bruto.slice(12))) {
+      return mostrar('', 'Os dois últimos caracteres (DV) devem ser numéricos.', 'err');
+    }
+    if (/^(.)\1{11}$/.test(base) && /^\d+$/.test(base)) {
+      // sequências repetidas (00000000000000, 11111111111111…) não são CNPJs válidos
+      return mostrar('', 'Sequência com todos os dígitos iguais não é um CNPJ válido.', 'err');
+    }
+
+    const r = calcular(base);
+    const completo = base + r.dvs;
+    const fmt = formatar(completo);
+    const html = esc(fmt.slice(0, -2)) + `<span class="dv">${r.dvs}</span>`;
+    steps.innerHTML = tabela('1º dígito verificador', r.d1) + tabela('2º dígito verificador', r.d2);
+    ultimo = fmt;
+    copyBtn.disabled = false;
+
+    if (bruto.length === 12) {
+      mostrar(html, `Dígitos verificadores: ${r.dvs}`, 'ok');
+    } else if (bruto.slice(12) === r.dvs) {
+      mostrar(html, 'CNPJ válido ✓', 'ok');
+    } else {
+      mostrar(html, `CNPJ inválido ✗ — informado “${bruto.slice(12)}”, o correto é “${r.dvs}”.`, 'err');
+    }
+  }
+
+  $('btn').addEventListener('click', executar);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') executar(); });
+  input.addEventListener('input', () => {
+    const n = input.value.replace(/[.\/\-\s]/g, '').length;
+    if (n === 12 || n === 14) executar();
+  });
+  copyBtn.addEventListener('click', async () => {
+    if (!ultimo) return;
+    try {
+      await navigator.clipboard.writeText(ultimo);
+      copyBtn.textContent = 'Copiado!';
+      setTimeout(() => (copyBtn.textContent = 'Copiar'), 1500);
+    } catch (_) { /* área de transferência indisponível */ }
+  });
+})();
+</script>
+</body>
+</html>
