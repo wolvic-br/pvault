@@ -29,141 +29,122 @@ except ImportError:
     sys.exit(1)
 
 # ---------------------------------------------------------------------------
-# Textos da interface do Chrome / Windows (PT e EN)
+# Busca nativa do UI Automation (rápida mesmo em páginas enormes como o Gmail)
 # ---------------------------------------------------------------------------
-RE_PRINT_DOC = re.compile(r"^(imprimir|print)$", re.I)          # página de prévia
-RE_DESTINO = re.compile(r"destin", re.I)                         # combo "Destino"
-RE_PDF = re.compile(r"(salvar como pdf|save as pdf)", re.I)      # opção PDF
-RE_BTN_SALVAR = re.compile(r"^(salvar|save)$", re.I)             # botão quando é PDF
-RE_BTN_IMPRIMIR = re.compile(r"^(imprimir|print)$", re.I)
-RE_SAVE_DLG = re.compile(r"^(salvar como|save as|salvar|save)$", re.I)
+from pywinauto.uia_defines import IUIA
+from pywinauto.uia_element_info import UIAElementInfo
+from pywinauto.controls.uiawrapper import UIAWrapper
 
-INTERVALO = 1.0          # segundos entre verificações
+_I = IUIA()
+AUTO = _I.iuia
+D = _I.UIA_dll
+TD = D.TreeScope_Descendants
+TC = D.TreeScope_Children
 UIA = Desktop(backend="uia")
+
+
+def _prop(pid, val):
+    return AUTO.CreatePropertyCondition(pid, val)
+
+
+def _ou(*cs):
+    c = cs[0]
+    for x in cs[1:]:
+        c = AUTO.CreateOrCondition(c, x)
+    return c
+
+
+def _e(a, b):
+    return AUTO.CreateAndCondition(a, b)
+
+
+def _nomes(*ns):
+    return _ou(*[_prop(D.UIA_NamePropertyId, n) for n in ns])
+
+
+BTN = _prop(D.UIA_ControlTypePropertyId, D.UIA_ButtonControlTypeId)
+COND_CHROME = _prop(D.UIA_ClassNamePropertyId, "Chrome_WidgetWin_1")
+COND_CANCELAR = _e(BTN, _nomes("Cancelar", "Cancel"))
+COND_SALVAR = _e(BTN, _nomes("Salvar", "Save"))
+COND_ACAO = _e(BTN, _nomes("Salvar", "Save", "Imprimir", "Print"))
+COND_PDF = _nomes("Salvar como PDF", "Save as PDF")
+COND_COMBO = _prop(D.UIA_ControlTypePropertyId, D.UIA_ComboBoxControlTypeId)
+
+RE_SAVE_DLG = re.compile(r"^(salvar como|save as|salvar|save)$", re.I)
+INTERVALO = 1.0          # segundos entre verificações
+
+
+def wrap(el):
+    return UIAWrapper(UIAElementInfo(el))
 
 
 def log(msg):
     print(time.strftime("[%H:%M:%S] ") + msg, flush=True)
 
 
+def clicar(el):
+    w = wrap(el)
+    try:
+        w.invoke()
+    except Exception:
+        w.click_input()
+
+
 # ---------------------------------------------------------------------------
 # Localizar a prévia de impressão
 # ---------------------------------------------------------------------------
-RE_CANCELAR = re.compile(r"^(cancelar|cancel)$", re.I)
-
-
-def _eh_previa(doc):
-    """Confere se o documento tem os botões da tela de impressão."""
-    tem_acao = tem_cancelar = False
-    for b in doc.descendants(control_type="Button"):
-        nome = b.window_text().strip()
-        if RE_CANCELAR.match(nome):
-            tem_cancelar = True
-        elif RE_BTN_SALVAR.match(nome) or RE_BTN_IMPRIMIR.match(nome):
-            tem_acao = True
-        if tem_acao and tem_cancelar:
-            return True
-    return False
-
-
 def achar_previa():
-    """Retorna (janela_chrome, documento_da_previa) ou (None, None)."""
-    for win in UIA.windows(class_name="Chrome_WidgetWin_1", visible_only=True):
+    """Retorna (janela, painel_da_previa, botao_acao) ou None."""
+    arr = AUTO.GetRootElement().FindAll(TC, COND_CHROME)
+    walker = AUTO.ControlViewWalker
+    for i in range(arr.Length):
+        win = arr.GetElement(i)
         try:
-            titulo_janela = win.window_text()
-            for doc in win.descendants(control_type="Document"):
-                nome = doc.window_text().strip()
-                if RE_PRINT_DOC.match(nome):
-                    return win, doc
-                # a página da aba tem o mesmo nome da janela: pula (é pesada)
-                if nome and nome in titulo_janela:
-                    continue
-                if _eh_previa(doc):
-                    return win, doc
+            cancel = win.FindFirst(TD, COND_CANCELAR)
+            if not cancel:
+                continue
+            # sobe a partir do "Cancelar" até um painel que tenha "Salvar/Imprimir"
+            node = walker.GetParentElement(cancel)
+            for _ in range(6):
+                if not node:
+                    break
+                acao = node.FindFirst(TD, COND_ACAO)
+                if acao:
+                    return win, node, acao
+                node = walker.GetParentElement(node)
         except Exception:
             continue
-    return None, None
-
-
-def botao_acao(doc):
-    """Botão principal da prévia ('Salvar' ou 'Imprimir')."""
-    for b in doc.descendants(control_type="Button"):
-        nome = b.window_text().strip()
-        if RE_BTN_SALVAR.match(nome) or RE_BTN_IMPRIMIR.match(nome):
-            return b
     return None
 
 
-def _texto_pdf_visivel(doc):
-    for ct in ("Button", "ComboBox", "Text"):
+def selecionar_pdf(win, painel):
+    """Só é chamado quando o botão diz 'Imprimir' (destino não é PDF)."""
+    combo = painel.FindFirst(TD, COND_COMBO)
+    if combo:
+        w = wrap(combo)
         try:
-            for e in doc.descendants(control_type=ct):
-                if RE_PDF.search(e.window_text()):
-                    return True
+            w.expand()
         except Exception:
-            pass
-    return False
+            w.click_input()
+        time.sleep(0.8)
+        op = win.FindFirst(TD, COND_PDF)
+        if op:
+            try:
+                wrap(op).select()
+            except Exception:
+                wrap(op).click_input()
+            time.sleep(1.0)
+            return
+    raise RuntimeError("não consegui escolher 'Salvar como PDF'. Escolha-o uma "
+                       "vez à mão no campo Destino; o Chrome memoriza.")
 
 
-def selecionar_pdf(doc):
-    # espera a prévia carregar o botão principal
-    fim = time.time() + 10
-    b = None
-    while time.time() < fim:
-        b = botao_acao(doc)
-        if b is not None:
-            break
-        time.sleep(0.3)
-
-    # Botão "Salvar" = destino já é PDF (o Chrome lembra a última escolha)
-    if b is not None and RE_BTN_SALVAR.match(b.window_text().strip()):
-        return
-    if _texto_pdf_visivel(doc) and b is not None \
-            and RE_BTN_SALVAR.match(b.window_text().strip()):
-        return
-
-    # Abre a lista "Destino" (no Chrome novo é um botão, não um combo)
-    alvo = None
-    for ct in ("ComboBox", "Button"):
-        for e in doc.descendants(control_type=ct):
-            if RE_DESTINO.search(e.window_text()) or \
-                    (ct == "ComboBox" and alvo is None):
-                alvo = e
-                break
-        if alvo:
-            break
-    if alvo is None:
-        raise RuntimeError("não encontrei o campo 'Destino'. Escolha "
-                           "'Salvar como PDF' uma vez à mão; o Chrome memoriza.")
-    try:
-        alvo.expand()
-    except Exception:
-        alvo.click_input()
-    time.sleep(0.6)
-
-    for ct in ("ListItem", "MenuItem", "Button", "Text"):
-        for e in doc.descendants(control_type=ct):
-            if RE_PDF.search(e.window_text()):
-                try:
-                    e.select()
-                except Exception:
-                    e.click_input()
-                time.sleep(0.8)
-                return
-    raise RuntimeError("não achei a opção 'Salvar como PDF'. Escolha-a uma "
-                       "vez à mão; o Chrome memoriza para as próximas.")
-
-
-def clicar_salvar(doc):
+def clicar_salvar(painel):
     fim = time.time() + 15
     while time.time() < fim:
-        b = botao_acao(doc)
-        if b is not None and RE_BTN_SALVAR.match(b.window_text().strip()) \
-                and b.is_enabled():
-            try:
-                b.invoke()
-            except Exception:
-                b.click_input()
+        b = painel.FindFirst(TD, COND_SALVAR)
+        if b and b.CurrentIsEnabled:
+            clicar(b)
             return
         time.sleep(0.3)
     raise RuntimeError("o botão 'Salvar' não ficou disponível")
@@ -249,50 +230,36 @@ def pedir_pasta():
                 print(f"Não foi possível criar: {e}")
 
 
-def checar_acessibilidade():
-    """Avisa se o Chrome não está expondo o conteúdo das páginas."""
-    wins = UIA.windows(class_name="Chrome_WidgetWin_1", visible_only=True)
-    if not wins:
-        log("Aviso: nenhuma janela do Chrome aberta agora.")
-        return
-    docs = 0
-    for w in wins:
-        try:
-            docs += len(w.descendants(control_type="Document"))
-        except Exception:
-            pass
-    log(f"Chrome: {len(wins)} janela(s), {docs} documento(s) visível(is) ao programa.")
-    if docs == 0:
-        log("ATENÇÃO: o Chrome não está mostrando o conteúdo para o programa.")
-        log("  Abra chrome://accessibility no Chrome e marque as opções")
-        log("  'Native accessibility API support' e 'Web accessibility',")
-        log("  ou inicie o Chrome com  --force-renderer-accessibility")
-
-
 def main():
     print(__doc__.split("Requer")[0])
     pasta = pedir_pasta()
     log(f"Monitorando o Chrome. PDFs vão para: {pasta}")
     log("Para sair, pressione Ctrl+C.")
-    checar_acessibilidade()
 
+    ultimo_aviso = 0
     while True:
         try:
-            win, doc = achar_previa()
-            if doc is None:
+            t0 = time.time()
+            achado = achar_previa()
+            dur = time.time() - t0
+            if time.time() - ultimo_aviso > 60:
+                log(f"Monitorando... (cada verificação leva {dur:.1f}s)")
+                ultimo_aviso = time.time()
+            if achado is None:
                 time.sleep(INTERVALO)
                 continue
 
+            win, painel, acao = achado
             log("Janela de impressão detectada.")
-            pid = win.process_id()
-            selecionar_pdf(doc)
-            clicar_salvar(doc)
+            pid = win.CurrentProcessId
+            if acao.CurrentName.strip().lower() not in ("salvar", "save"):
+                selecionar_pdf(win, painel)
+            clicar_salvar(painel)
             arquivo = preencher_salvar_como(pid, pasta)
             log(f"Salvo: {arquivo}")
 
-            # espera a prévia sumir antes de voltar a procurar
             fim = time.time() + 10
-            while time.time() < fim and achar_previa()[1] is not None:
+            while time.time() < fim and achar_previa() is not None:
                 time.sleep(0.5)
 
         except KeyboardInterrupt:
