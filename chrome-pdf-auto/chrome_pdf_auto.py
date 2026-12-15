@@ -249,11 +249,32 @@ def pedir_pasta():
                 print(f"Não foi possível criar: {e}")
 
 
+def checar_acessibilidade():
+    """Avisa se o Chrome não está expondo o conteúdo das páginas."""
+    wins = UIA.windows(class_name="Chrome_WidgetWin_1", visible_only=True)
+    if not wins:
+        log("Aviso: nenhuma janela do Chrome aberta agora.")
+        return
+    docs = 0
+    for w in wins:
+        try:
+            docs += len(w.descendants(control_type="Document"))
+        except Exception:
+            pass
+    log(f"Chrome: {len(wins)} janela(s), {docs} documento(s) visível(is) ao programa.")
+    if docs == 0:
+        log("ATENÇÃO: o Chrome não está mostrando o conteúdo para o programa.")
+        log("  Abra chrome://accessibility no Chrome e marque as opções")
+        log("  'Native accessibility API support' e 'Web accessibility',")
+        log("  ou inicie o Chrome com  --force-renderer-accessibility")
+
+
 def main():
     print(__doc__.split("Requer")[0])
     pasta = pedir_pasta()
     log(f"Monitorando o Chrome. PDFs vão para: {pasta}")
     log("Para sair, pressione Ctrl+C.")
+    checar_acessibilidade()
 
     while True:
         try:
