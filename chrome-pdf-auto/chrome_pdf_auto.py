@@ -38,7 +38,7 @@ RE_BTN_SALVAR = re.compile(r"^(salvar|save)$", re.I)             # botão quando
 RE_BTN_IMPRIMIR = re.compile(r"^(imprimir|print)$", re.I)
 RE_SAVE_DLG = re.compile(r"^(salvar como|save as|salvar|save)$", re.I)
 
-INTERVALO = 0.7          # segundos entre verificações
+INTERVALO = 1.0          # segundos entre verificações
 UIA = Desktop(backend="uia")
 
 
@@ -49,12 +49,36 @@ def log(msg):
 # ---------------------------------------------------------------------------
 # Localizar a prévia de impressão
 # ---------------------------------------------------------------------------
+RE_CANCELAR = re.compile(r"^(cancelar|cancel)$", re.I)
+
+
+def _eh_previa(doc):
+    """Confere se o documento tem os botões da tela de impressão."""
+    tem_acao = tem_cancelar = False
+    for b in doc.descendants(control_type="Button"):
+        nome = b.window_text().strip()
+        if RE_CANCELAR.match(nome):
+            tem_cancelar = True
+        elif RE_BTN_SALVAR.match(nome) or RE_BTN_IMPRIMIR.match(nome):
+            tem_acao = True
+        if tem_acao and tem_cancelar:
+            return True
+    return False
+
+
 def achar_previa():
     """Retorna (janela_chrome, documento_da_previa) ou (None, None)."""
     for win in UIA.windows(class_name="Chrome_WidgetWin_1", visible_only=True):
         try:
+            titulo_janela = win.window_text()
             for doc in win.descendants(control_type="Document"):
-                if RE_PRINT_DOC.match(doc.window_text().strip()):
+                nome = doc.window_text().strip()
+                if RE_PRINT_DOC.match(nome):
+                    return win, doc
+                # a página da aba tem o mesmo nome da janela: pula (é pesada)
+                if nome and nome in titulo_janela:
+                    continue
+                if _eh_previa(doc):
                     return win, doc
         except Exception:
             continue
@@ -70,73 +94,64 @@ def botao_acao(doc):
     return None
 
 
-def combo_destino(doc):
-    combos = doc.descendants(control_type="ComboBox")
-    for c in combos:
-        if RE_DESTINO.search(c.window_text()):
-            return c
-    return combos[0] if combos else None   # o 1º combo é o Destino
-
-
-def valor_combo(combo):
-    for f in (lambda: combo.selected_text(),
-              lambda: combo.legacy_properties().get("Value", ""),
-              lambda: combo.get_value()):
+def _texto_pdf_visivel(doc):
+    for ct in ("Button", "ComboBox", "Text"):
         try:
-            v = f()
-            if v:
-                return str(v)
+            for e in doc.descendants(control_type=ct):
+                if RE_PDF.search(e.window_text()):
+                    return True
         except Exception:
             pass
-    return ""
+    return False
 
 
 def selecionar_pdf(doc):
-    combo = None
+    # espera a prévia carregar o botão principal
     fim = time.time() + 10
-    while time.time() < fim and combo is None:   # a prévia carrega aos poucos
-        combo = combo_destino(doc)
-        if combo is None:
-            time.sleep(0.3)
-    if combo is None:
-        raise RuntimeError("não encontrei o campo 'Destino'")
+    b = None
+    while time.time() < fim:
+        b = botao_acao(doc)
+        if b is not None:
+            break
+        time.sleep(0.3)
 
-    if RE_PDF.search(valor_combo(combo)):
-        return  # já está em "Salvar como PDF"
+    # Botão "Salvar" = destino já é PDF (o Chrome lembra a última escolha)
+    if b is not None and RE_BTN_SALVAR.match(b.window_text().strip()):
+        return
+    if _texto_pdf_visivel(doc) and b is not None \
+            and RE_BTN_SALVAR.match(b.window_text().strip()):
+        return
 
-    # Tenta via lista suspensa
-    try:
-        combo.expand()
-        time.sleep(0.4)
-        for item in combo.descendants(control_type="ListItem"):
-            if RE_PDF.search(item.window_text()):
-                try:
-                    item.select()
-                except Exception:
-                    item.click_input()
+    # Abre a lista "Destino" (no Chrome novo é um botão, não um combo)
+    alvo = None
+    for ct in ("ComboBox", "Button"):
+        for e in doc.descendants(control_type=ct):
+            if RE_DESTINO.search(e.window_text()) or \
+                    (ct == "ComboBox" and alvo is None):
+                alvo = e
                 break
-        try:
-            combo.collapse()
-        except Exception:
-            pass
+        if alvo:
+            break
+    if alvo is None:
+        raise RuntimeError("não encontrei o campo 'Destino'. Escolha "
+                           "'Salvar como PDF' uma vez à mão; o Chrome memoriza.")
+    try:
+        alvo.expand()
     except Exception:
-        pass
+        alvo.click_input()
+    time.sleep(0.6)
 
-    # Alternativa: usar a API de seleção direto no combo
-    if not RE_PDF.search(valor_combo(combo)):
-        try:
-            for txt in ("Salvar como PDF", "Save as PDF"):
+    for ct in ("ListItem", "MenuItem", "Button", "Text"):
+        for e in doc.descendants(control_type=ct):
+            if RE_PDF.search(e.window_text()):
                 try:
-                    combo.select(txt)
-                    break
+                    e.select()
                 except Exception:
-                    continue
-        except Exception:
-            pass
-
-    time.sleep(0.5)
-    if not RE_PDF.search(valor_combo(combo)):
-        raise RuntimeError("não consegui selecionar 'Salvar como PDF'")
+                    e.click_input()
+                time.sleep(0.8)
+                return
+    raise RuntimeError("não achei a opção 'Salvar como PDF'. Escolha-a uma "
+                       "vez à mão; o Chrome memoriza para as próximas.")
 
 
 def clicar_salvar(doc):
