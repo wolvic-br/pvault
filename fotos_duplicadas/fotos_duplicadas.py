@@ -61,7 +61,7 @@ class App(tk.Tk):
     def _build(self):
         top = ttk.Frame(self, padding=(8, 8, 8, 4))
         top.pack(fill="x")
-        self.btn_folder = ttk.Button(top, text="📁 Escolher pasta dos zips…", command=self.choose_folder)
+        self.btn_folder = ttk.Button(top, text="📁 Escolher os zips…", command=self.choose_folder)
         self.btn_folder.pack(side="left")
         self.lbl_folder = ttk.Label(top, text="Nenhuma pasta escolhida", width=34)
         self.lbl_folder.pack(side="left", padx=8)
@@ -79,7 +79,7 @@ class App(tk.Tk):
         prog.pack(fill="x")
         self.progress = ttk.Progressbar(prog, mode="determinate", length=320)
         self.progress.pack(side="left")
-        self.lbl_status = ttk.Label(prog, text="Escolha a pasta onde estão os arquivos .zip.")
+        self.lbl_status = ttk.Label(prog, text="Clique em “Escolher os zips…” e selecione um dos zips do iCloud.")
         self.lbl_status.pack(side="left", padx=8)
 
         bottom = ttk.Frame(self, padding=(8, 4, 8, 8))
@@ -222,9 +222,14 @@ class App(tk.Tk):
 
     # -------------------------------------------------------------- actions
     def choose_folder(self):
-        folder = filedialog.askdirectory(title="Pasta onde estão os arquivos .zip do iCloud")
-        if not folder:
+        # Mostra os arquivos .zip (a janela de "escolher pasta" do Windows esconde os
+        # arquivos, o que confunde). Basta escolher um: todos os zips da pasta são usados.
+        files = filedialog.askopenfilenames(
+            title="Selecione os zips do iCloud (basta um: todos os zips da pasta serão usados)",
+            filetypes=[("Arquivos zip", "*.zip"), ("Todos os arquivos", "*.*")])
+        if not files:
             return
+        folder = os.path.dirname(os.path.abspath(files[0]))
         zips = core.list_zips(folder)
         if not zips:
             messagebox.showwarning("Sem zips", "Não encontrei arquivos .zip nesta pasta.")

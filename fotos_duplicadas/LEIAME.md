@@ -16,7 +16,8 @@ e deixa você revisar e apagar as que quiser numa janela.
 
 ## Como usar
 
-1. **Escolher pasta dos zips…**: escolha a pasta onde estão os 14 zips.
+1. **Escolher os zips…**: vá até a pasta dos zips do iCloud e selecione um deles (ou todos)
+   e clique em **Abrir**. Todos os arquivos `.zip` daquela pasta serão analisados.
 2. **Analisar fotos**: o programa lê cada foto direto de dentro do zip e gera uma
    "impressão digital" dela. Com 43 GB isso leva um bom tempo (de dezenas de minutos a
    algumas horas, dependendo do computador e do disco). Ele usa todos os núcleos do processador.
