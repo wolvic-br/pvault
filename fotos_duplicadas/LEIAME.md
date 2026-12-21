@@ -9,8 +9,10 @@ e deixa você revisar e apagar as que quiser numa janela.
 1. Instale o Python: <https://www.python.org/downloads/>.
    Na primeira tela do instalador, marque **"Add python.exe to PATH"**.
 2. Copie esta pasta (`fotos_duplicadas`) para o seu computador.
-3. Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele baixa as bibliotecas
-   necessárias (Pillow, pillow-heif e numpy) e depois abre a janela.
+3. Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele cria uma pasta `.venv`
+   com um ambiente Python só deste programa, baixa as bibliotecas necessárias
+   (Pillow, pillow-heif e numpy) e depois abre a janela. Por ficar separado, ele não
+   altera as bibliotecas de outros programas Python que você tenha instalado.
 
 ## Como usar
 
