@@ -167,6 +167,7 @@ class Photo:
     height: int
     taken: str | None
     marked: bool
+    reviewed: bool = False
 
     @property
     def basename(self) -> str:
@@ -195,6 +196,14 @@ class Group:
     def marked_count(self) -> int:
         return sum(p.marked for p in self.photos)
 
+    @property
+    def all_marked(self) -> bool:
+        return all(p.marked for p in self.photos)
+
+    @property
+    def reviewed(self) -> bool:
+        return all(p.reviewed for p in self.photos)
+
 
 class Catalog:
     def __init__(self, folder: str):
@@ -209,6 +218,9 @@ class Catalog:
                 crc INTEGER, size INTEGER, sha256 TEXT, phash TEXT, dhash TEXT,
                 width INTEGER, height INTEGER, taken TEXT, thumb BLOB, error TEXT,
                 marked INTEGER NOT NULL DEFAULT 0, UNIQUE(zip, name))""")
+        cols = {r[1] for r in self.con.execute("PRAGMA table_info(photos)")}
+        if "reviewed" not in cols:  # catálogos criados por versões anteriores
+            self.con.execute("ALTER TABLE photos ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0")
         self.con.commit()
 
     def close(self):
@@ -237,7 +249,7 @@ class Catalog:
                        size=excluded.size, sha256=excluded.sha256, phash=excluded.phash,
                        dhash=excluded.dhash, width=excluded.width, height=excluded.height,
                        taken=excluded.taken, thumb=excluded.thumb, error=excluded.error,
-                       marked=0""",
+                       marked=0, reviewed=0""",
                 [(zip_name, r["name"], r["crc"], r["size"], r.get("sha256"), r.get("phash"),
                   r.get("dhash"), r.get("width"), r.get("height"), r.get("taken"),
                   r.get("thumb"), r.get("error")) for r in recs])
@@ -247,10 +259,10 @@ class Catalog:
         with self.lock:
             rows = self.con.execute(
                 """SELECT id, zip, name, size, sha256, phash, dhash, width, height, taken,
-                          marked FROM photos WHERE error IS NULL AND sha256 IS NOT NULL
+                          marked, reviewed FROM photos WHERE error IS NULL AND sha256 IS NOT NULL
                    ORDER BY zip, name""").fetchall()
-        return [Photo(i, z, n, s, sha, int(ph, 16), int(dh, 16), w, h, t, bool(m))
-                for i, z, n, s, sha, ph, dh, w, h, t, m in rows]
+        return [Photo(i, z, n, s, sha, int(ph, 16), int(dh, 16), w, h, t, bool(m), bool(r))
+                for i, z, n, s, sha, ph, dh, w, h, t, m, r in rows]
 
     def thumb(self, photo_id: int) -> bytes | None:
         with self.lock:
@@ -260,6 +272,12 @@ class Catalog:
     def set_marked(self, ids, value: bool):
         with self.lock:
             self.con.executemany("UPDATE photos SET marked=? WHERE id=?",
+                                 [(int(value), i) for i in ids])
+            self.con.commit()
+
+    def set_reviewed(self, ids, value: bool = True):
+        with self.lock:
+            self.con.executemany("UPDATE photos SET reviewed=? WHERE id=?",
                                  [(int(value), i) for i in ids])
             self.con.commit()
 

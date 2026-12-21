@@ -18,8 +18,11 @@ from PIL import Image, ImageTk
 import dedup_core as core
 
 CARD_W = 262
-FILTERS = ["Todos os grupos", "Só idênticas", "Só parecidas", "Com fotos marcadas",
-           "Sem nada marcado"]
+F_ALL, F_TODO, F_EXACT, F_SIMILAR, F_MARKED, F_UNMARKED = (
+    "Todos os grupos", "Ainda não revisados", "Só idênticas", "Só parecidas",
+    "Com fotos marcadas", "Sem nada marcado")
+FILTERS = [F_ALL, F_TODO, F_EXACT, F_SIMILAR, F_MARKED, F_UNMARKED]
+TEXT_INPUTS = {"Entry", "TEntry", "Spinbox", "TSpinbox", "TCombobox", "Text"}
 RED, GREEN, GRAY = "#d93025", "#188038", "#c8c8c8"
 
 
@@ -105,23 +108,31 @@ class App(tk.Tk):
         cb = ttk.Combobox(frow, values=FILTERS, textvariable=self.var_filter, state="readonly", width=22)
         cb.pack(side="left", padx=4)
         cb.bind("<<ComboboxSelected>>", lambda e: self.refresh_tree())
-        self.tree = ttk.Treeview(left, columns=("fotos", "tipo", "marcadas"), show="tree headings",
-                                 selectmode="browse")
+        self.tree = ttk.Treeview(left, columns=("fotos", "tipo", "marcadas", "revisado"),
+                                 show="tree headings", selectmode="browse")
         self.tree.heading("#0", text="Grupo")
         self.tree.heading("fotos", text="Fotos")
         self.tree.heading("tipo", text="Tipo")
         self.tree.heading("marcadas", text="Marcadas")
-        self.tree.column("#0", width=200)
-        self.tree.column("fotos", width=50, anchor="center")
-        self.tree.column("tipo", width=80, anchor="center")
-        self.tree.column("marcadas", width=70, anchor="center")
-        self.tree.tag_configure("done", foreground="#777777")
+        self.tree.column("#0", width=170)
+        self.tree.column("fotos", width=45, anchor="center")
+        self.tree.column("tipo", width=75, anchor="center")
+        self.tree.heading("revisado", text="Revisado")
+        self.tree.column("marcadas", width=65, anchor="center")
+        self.tree.column("revisado", width=65, anchor="center")
+        self.tree.tag_configure("rev", foreground="#888888")
+        self.tree.tag_configure("allmarked", foreground=RED)
         sb = ttk.Scrollbar(left, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
-        self.tree.bind("<Return>", lambda e: self.keep_best_and_next())
+        # Atalhos: Enter = manter só a sugerida; Espaço = próximo; Delete = marcar todas.
+        # Ligados na lista (para anular o comportamento padrão dela) e na janela.
+        for key, action in (("<Return>", self.keep_best_and_next), ("<KP_Enter>", self.keep_best_and_next),
+                            ("<space>", lambda: self.move(1)), ("<Delete>", self.mark_all_and_next)):
+            self.tree.bind(key, lambda e, a=action: self._shortcut(e, a))
+            self.bind(key, lambda e, a=action: self._shortcut(e, a))
         paned.add(left, weight=1)
 
         right = ttk.Frame(paned)
@@ -129,14 +140,16 @@ class App(tk.Tk):
         hdr.pack(fill="x")
         self.lbl_group = ttk.Label(hdr, text="", font=("Segoe UI", 11, "bold"))
         self.lbl_group.pack(side="left")
-        ttk.Label(hdr, text="Clique na foto para vê-la grande.", foreground="#666").pack(side="right")
+        ttk.Label(hdr, text="Clique na foto para ampliar", foreground="#666").pack(side="right")
         actions = ttk.Frame(right)
         actions.pack(side="bottom", fill="x", pady=4)
         ttk.Button(actions, text="◀ Anterior", command=lambda: self.move(-1)).pack(side="left")
-        ttk.Button(actions, text="Próximo ▶", command=lambda: self.move(1)).pack(side="left", padx=4)
-        ttk.Button(actions, text="★ Manter só a sugerida e ir ao próximo  (Enter)",
-                   command=self.keep_best_and_next).pack(side="left", padx=12)
-        ttk.Button(actions, text="Desmarcar este grupo", command=self.unmark_group).pack(side="left")
+        ttk.Button(actions, text="Próximo ▶  (Espaço)", command=lambda: self.move(1)).pack(side="left", padx=4)
+        ttk.Button(actions, text="★ Manter só a sugerida  (Enter)",
+                   command=self.keep_best_and_next).pack(side="left", padx=(12, 4))
+        ttk.Button(actions, text="🗑 Marcar todas  (Delete)",
+                   command=self.mark_all_and_next).pack(side="left", padx=4)
+        ttk.Button(actions, text="Desmarcar grupo", command=self.unmark_group).pack(side="left", padx=4)
 
         holder = ttk.Frame(right)
         holder.pack(fill="both", expand=True)
@@ -294,13 +307,15 @@ class App(tk.Tk):
     def _filtered(self):
         f = self.var_filter.get()
         g = self.groups
-        if f == FILTERS[1]:
+        if f == F_TODO:
+            return [x for x in g if not x.reviewed]
+        if f == F_EXACT:
             return [x for x in g if x.exact]
-        if f == FILTERS[2]:
+        if f == F_SIMILAR:
             return [x for x in g if not x.exact]
-        if f == FILTERS[3]:
+        if f == F_MARKED:
             return [x for x in g if x.marked_count]
-        if f == FILTERS[4]:
+        if f == F_UNMARKED:
             return [x for x in g if not x.marked_count]
         return list(g)
 
@@ -309,29 +324,58 @@ class App(tk.Tk):
         self.view = self._filtered()
         for k, g in enumerate(self.view):
             self.tree.insert("", "end", iid=str(k), text=self._group_title(k, g),
-                             values=self._group_values(g), tags=("done",) if g.marked_count else ())
+                             values=self._group_values(g), tags=self._group_tags(g))
         self._clear_cards()
         self.current = None
         self.lbl_group.configure(text=f"{len(self.view)} grupos" if self.view else "")
         if self.view:
-            self.tree.selection_set("0")
-            self.tree.focus("0")
+            # continua de onde parou: primeiro grupo ainda não revisado
+            k = next((i for i, g in enumerate(self.view) if not g.reviewed), 0)
+            self.tree.selection_set(str(k))
+            self.tree.focus(str(k))
+            self.tree.see(str(k))
             self.tree.focus_set()
         self._update_marked_label()
+
+    def _shortcut(self, event, action):
+        try:
+            if self.busy or event.widget.winfo_class() in TEXT_INPUTS:
+                return None
+            if event.widget.winfo_toplevel() is not self:
+                return None  # teclas da janela da foto grande são tratadas por ela
+        except (AttributeError, tk.TclError):
+            return None
+        action()
+        return "break"
 
     def _group_title(self, k, g):
         p = g.photos[0]
         return f"{k + 1}. {p.basename}"
 
     def _group_values(self, g):
-        return (len(g.photos), "idênticas" if g.exact else "parecidas", g.marked_count or "")
+        marked = "todas" if g.all_marked else (g.marked_count or "")
+        return (len(g.photos), "idênticas" if g.exact else "parecidas", marked,
+                "✓" if g.reviewed else "")
 
-    def _refresh_row(self):
-        if self.current is None:
+    def _group_tags(self, g):
+        if g.all_marked:
+            return ("allmarked",)
+        return ("rev",) if g.reviewed else ()
+
+    def _refresh_row(self, g=None):
+        g = g or self.current
+        if g is None or g not in self.view:
             return
-        k = self.view.index(self.current)
-        self.tree.item(str(k), values=self._group_values(self.current),
-                       tags=("done",) if self.current.marked_count else ())
+        k = self.view.index(g)
+        self.tree.item(str(k), values=self._group_values(g), tags=self._group_tags(g))
+
+    def mark_reviewed(self, g):
+        if g is None or g.reviewed:
+            return
+        for p in g.photos:
+            p.reviewed = True
+        self.catalog.set_reviewed([p.id for p in g.photos])
+        self._refresh_row(g)
 
     def _on_select(self):
         sel = self.tree.selection()
@@ -339,6 +383,7 @@ class App(tk.Tk):
             return
         g = self.view[int(sel[0])]
         if g is not self.current:
+            self.mark_reviewed(self.current)  # ao sair de um grupo, ele conta como revisado
             self.current = g
             self.show_group(g)
 
@@ -346,8 +391,14 @@ class App(tk.Tk):
         if not self.view:
             return
         sel = self.tree.selection()
-        k = int(sel[0]) + step if sel else 0
-        k = max(0, min(len(self.view) - 1, k))
+        cur = int(sel[0]) if sel else -1
+        k = max(0, min(len(self.view) - 1, cur + step))
+        if k == cur:
+            if step > 0:
+                self.mark_reviewed(self.current)
+                self._update_header()
+                self.lbl_status.configure(text="Este é o último grupo da lista.")
+            return
         self.tree.selection_set(str(k))
         self.tree.focus(str(k))
         self.tree.see(str(k))
@@ -360,9 +411,7 @@ class App(tk.Tk):
 
     def show_group(self, g: core.Group):
         self._clear_cards()
-        k = self.view.index(g)
-        kind = "idênticas (mesmo conteúdo)" if g.exact else "parecidas"
-        self.lbl_group.configure(text=f"Grupo {k + 1} de {len(self.view)}: {len(g.photos)} fotos {kind}")
+        self._update_header()
         for i, p in enumerate(g.photos):
             frame = tk.Frame(self.inner, background="white", highlightthickness=3, bd=0)
             data = self.catalog.thumb(p.id)
@@ -394,6 +443,16 @@ class App(tk.Tk):
         self._paint_cards()
         self.canvas.yview_moveto(0)
 
+    def _update_header(self):
+        g = self.current
+        if g is None or g not in self.view:
+            return
+        k = self.view.index(g)
+        kind = "idênticas (mesmo conteúdo)" if g.exact else "parecidas"
+        done = sum(x.reviewed for x in self.groups)
+        self.lbl_group.configure(text=f"Grupo {k + 1} de {len(self.view)}: {len(g.photos)} fotos {kind}"
+                                      f"   ·   Revisados: {done} de {len(self.groups)}")
+
     def _layout_cards(self):
         if not self._cards:
             return
@@ -422,6 +481,13 @@ class App(tk.Tk):
             return
         self.set_marks(g.photos[1:], True)
         self.set_marks(g.photos[:1], False)
+        self.move(1)
+
+    def mark_all_and_next(self):
+        g = self.current
+        if not g:
+            return
+        self.set_marks(g.photos, True)
         self.move(1)
 
     def unmark_group(self):
@@ -567,6 +633,14 @@ class ApplyDialog(tk.Toplevel):
                           f"{plural(len(by_zip), 'zip', 'zips')} "
                           f"({fmt_bytes(counts['marked_bytes'])}).",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        whole = sum(g.all_marked for g in app.groups)
+        if whole:
+            ttk.Label(f, foreground=RED, wraplength=560, justify="left",
+                      text=f"Atenção: em {plural(whole, 'grupo', 'grupos')} todas as fotos estão "
+                           f"marcadas, então nenhuma foto "
+                           f"{'desse grupo' if whole == 1 else 'desses grupos'} será mantida. Para "
+                           f"conferir, cancele e use “Mostrar: Com fotos marcadas” (aparecem em "
+                           f"vermelho na lista).").pack(anchor="w", pady=(6, 0))
         ttk.Label(f, wraplength=560, justify="left",
                   text="Um arquivo zip não permite apagar um item no lugar, então cada zip que "
                        "tem fotos marcadas é regravado sem elas. Os vídeos e as outras fotos são "

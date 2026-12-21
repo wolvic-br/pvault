@@ -29,8 +29,16 @@ e deixa você revisar e apagar as que quiser numa janela.
    - Marque **"Apagar esta foto"** nas que quiser eliminar. Elas ficam com borda vermelha.
    - Clique na foto para vê-la grande. Na foto grande, **← →** mostram as outras do grupo,
      **Espaço** marca ou desmarca e **Esc** fecha.
-   - **Enter** na lista (ou o botão **★ Manter só a sugerida**) marca todas as fotos do grupo,
-     menos a sugerida, e passa para o próximo grupo.
+   - Atalhos de teclado, que já passam para o próximo grupo:
+     - **Enter** (**★ Manter só a sugerida**): marca todas as fotos do grupo, menos a sugerida.
+     - **Delete** (**🗑 Marcar todas**): marca todas as fotos do grupo, sem manter nenhuma.
+     - **Espaço** (**Próximo ▶**): não muda nada, só avança.
+   - Cada grupo de onde você sai conta como **revisado** (✓ na lista). Pode fechar o
+     programa quando quiser: as marcações ficam salvas na hora e, na próxima vez, ele
+     abre no primeiro grupo ainda não revisado. Em **Mostrar**, a opção
+     **Ainda não revisados** lista só o que falta.
+   - Dica: revise tudo, em quantas sessões quiser, e mande apagar uma vez só no final.
+     Cada exclusão regrava inteiros os zips que têm fotos marcadas, o que é demorado.
 4. **Marcar todas as cópias idênticas**: marca de uma vez todas as cópias exatas
    (byte a byte), deixando uma de cada. Útil para começar.
 5. **Apagar as marcadas dos zips…**: escolha uma das opções:
